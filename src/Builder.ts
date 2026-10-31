@@ -22,50 +22,21 @@ export class Builder {
 
   build(repos: string, mode: BuildMode): void {
     const service = repos.replace(/-/g, '').toLowerCase();
-    const container = `docker_${service}_1`;
-    let steps: { name: string; command: string }[];
+    const compose = 'cd /home/ubuntu/docker && docker compose';
+    // The service's image built again from its repository, then only its container recreated.
+    const steps: { name: string; command: string }[] = [
+      {
+        name: 'Build image',
+        command: `${compose} build ${mode === BuildMode.Clean ? '--no-cache ' : ''}${service}`,
+      },
+      {
+        name: 'Recreate container',
+        command: `${compose} up -d --no-build ${service}`,
+      },
+    ];
 
-    switch (mode) {
-      case BuildMode.Clean:
-        steps = [
-          {
-            name: 'Build image',
-            command: `cd /home/ubuntu/docker && docker-compose build --no-cache ${service}`,
-          },
-          {
-            name: 'Recreate container',
-            command: 'cd /home/ubuntu/docker && docker-compose up -d',
-          },
-          {
-            name: 'Clean',
-            command: 'docker system prune -f',
-          },
-        ];
-        break;
-
-      case BuildMode.Update:
-        steps = [
-          {
-            name: 'Update source code',
-            command: `docker exec -t ${container} bash -c 'git checkout . && git pull'`,
-          },
-          {
-            name: 'Install dependencies',
-            command: `docker exec -t ${container} bash -c 'NODE_ENV=development yarn install --emoji --frozen-lockfile --no-progress'`,
-          },
-          {
-            name: 'Build',
-            command: `docker exec -t ${container} bash -c 'yarn build'`,
-          },
-          {
-            name: 'Restart container',
-            command: `docker restart ${container}`,
-          },
-        ];
-        break;
-
-      default:
-        throw new Error(`Unknown mode: ${mode}`);
+    if (mode === BuildMode.Clean) {
+      steps.push({ name: 'Clean', command: 'docker system prune -f' });
     }
 
     const ssh = new Client();
@@ -121,6 +92,8 @@ export class Builder {
           .catch((error) => this.errorHandler(error))
           .finally(() => ssh.end());
       })
+      // A refused login or a lost connection ends the build, not the server.
+      .on('error', (error) => this.errorHandler(error))
       .connect(this.config);
   }
 

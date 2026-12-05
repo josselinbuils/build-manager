@@ -6,7 +6,7 @@ FROM node:${NODE_VERSION}-slim
 # The deployment (github.com/josselinbuils/docker) mounts config.json there
 WORKDIR /build-manager
 ENV NODE_ENV=production
-COPY .pnpmfile.mjs package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 # Node.js 26 no longer ships Corepack. The version comes from packageManager.
 # Lifecycle scripts are skipped: "prepare" runs husky, a dev dependency.
 RUN npm install --global "$(node -p "require('./package.json').packageManager")" && \

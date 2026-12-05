@@ -31,13 +31,13 @@ send JSON payloads.
 Requirements: Node.js 26 (see `.nvmrc`), which runs the TypeScript sources
 directly, and pnpm (version pinned in `package.json`'s `packageManager`).
 
-| Command         | Description                                    |
-| --------------- | ---------------------------------------------- |
-| `pnpm dev`      | Start the server, restarted on changes         |
-| `pnpm start`    | Start the server                               |
-| `pnpm lint`     | Run oxlint, ESLint and the TypeScript compiler |
-| `pnpm lint:fix` | Fix what the linters can fix automatically     |
-| `pnpm test`     | Run the Vitest tests once                      |
+| Command         | Description                                |
+| --------------- | ------------------------------------------ |
+| `pnpm dev`      | Start the server, restarted on changes     |
+| `pnpm start`    | Start the server                           |
+| `pnpm lint`     | Run oxlint (lint rules and type checking)  |
+| `pnpm lint:fix` | Fix what the linters can fix automatically |
+| `pnpm test`     | Run the Vitest tests once                  |
 
 ## Update
 

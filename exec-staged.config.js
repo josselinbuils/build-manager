@@ -1,6 +1,6 @@
 const config = [
   {
-    commands: ['oxlint', 'eslint'],
+    commands: ['oxlint'],
     regex: /\.(js|ts)$/,
   },
   {

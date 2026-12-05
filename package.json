@@ -6,10 +6,8 @@
   "packageManager": "pnpm@12.26.0",
   "scripts": {
     "dev": "node --watch src/server.ts",
-    "lint": "pnpm lint:code && pnpm lint:typings",
-    "lint:code": "oxlint --deny-warnings && eslint . --max-warnings=0",
-    "lint:fix": "oxlint --fix && eslint . --fix && pnpm lint:typings",
-    "lint:typings": "tsc",
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix",
     "pre-commit": "exec-staged",
     "prepare": "husky",
     "start": "node src/server.ts",
@@ -22,21 +20,16 @@
     "ws": "8.23.1"
   },
   "devDependencies": {
-    "@eslint/js": "10.0.1",
     "@josselinbuils/exec-staged": "1.0.2",
     "@types/node": "26.6.11",
     "@types/ssh2": "1.15.6",
     "@types/ws": "8.18.2",
-    "eslint": "10.16.0",
-    "eslint-config-prettier": "10.1.9",
-    "eslint-plugin-oxlint": "1.96.0",
     "eslint-plugin-perfectionist": "5.14.0",
-    "globals": "17.15.0",
     "husky": "9.1.7",
     "oxlint": "1.96.0",
+    "oxlint-tsgolint": "7.0.2009",
     "prettier": "3.10.2",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.74.0",
     "vitest": "5.1.2"
   },
   "engines": {

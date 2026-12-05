@@ -1,0 +1,4 @@
+# Optional native add-ons of ssh2: it falls back to Node.js crypto without them
+allowBuilds:
+  cpu-features: false
+  ssh2: false

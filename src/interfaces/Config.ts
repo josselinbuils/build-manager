@@ -1,11 +1,11 @@
-import { HookConfig } from './HookConfig';
-import { SSHConfig } from './SSHConfig';
+import { type HookConfig } from './HookConfig.ts';
+import { type SSHConfig } from './SSHConfig.ts';
 
-export interface Config {
+export type Config = {
   auth: {
     password: string;
   };
   hook: HookConfig;
   repositories: string[];
   ssh: SSHConfig;
-}
+};

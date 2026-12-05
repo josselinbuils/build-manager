@@ -1,28 +1,44 @@
-import { Deferred } from '@josselinbuils/utils/Deferred';
-import { ExecQueue } from '@josselinbuils/utils/ExecQueue';
 import { validate } from 'jsonschema';
-import path from 'path';
-import { Authenticator } from './Authenticator';
-import { Builder, BuildMode } from './Builder';
-import configSchema from './config.schema.json';
-import { CODE_NOT_FOUND, CODE_UNAUTHORIZED, PORT_WS } from './constants';
-import { HookServer } from './HookServer';
-import { Config } from './interfaces';
-import { Logger, LogLevel } from './Logger';
-import { hasOption } from './utils';
-import { bold, green, red } from './utils/colors';
-import { Command, MessageType, WsServer } from './WsServer';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
+import { Authenticator } from './Authenticator.ts';
+import { Builder, BuildMode } from './Builder.ts';
+import configSchema from './config.schema.json' with { type: 'json' };
+import { CODE_NOT_FOUND, CODE_UNAUTHORIZED, PORT_WS } from './constants.ts';
+import { HookServer } from './HookServer.ts';
+import { type Config } from './interfaces/Config.ts';
+import { Logger, LogLevel } from './Logger.ts';
+import { bold, green, red } from './utils/colors.ts';
+import { hasOption } from './utils/hasOption.ts';
+import { Command, MessageType, WsServer } from './WsServer.ts';
+
+type CommandValue = {
+  args: string[];
+  authToken?: string;
+  command: string;
+};
+
+type Log = {
+  data: string;
+  level: LogLevel;
+  time: number;
+};
 
 Logger.info('Starts build manager server');
 
-const rawConfig = require(path.join(process.cwd(), 'config.json'));
+const rawConfig: unknown = JSON.parse(
+  readFileSync(path.join(process.cwd(), 'config.json'), 'utf8'),
+);
 const config = validate(rawConfig, configSchema, { throwError: true })
   .instance as Config;
 
 const { auth, hook, repositories, ssh } = config;
-let logs = [] as Log[];
+let logs: Log[] = [];
+// Builds run one after the other
+let buildQueue = Promise.resolve();
 
-HookServer.create(hook, repositories).onHook(build);
+HookServer.create(hook, repositories).onHook((repos) => build(repos));
 
 const wsServer = WsServer.create(PORT_WS);
 const authenticator = Authenticator.create(wsServer.banIP, auth.password);
@@ -31,16 +47,11 @@ wsServer.onMessage(async ({ type, value }, sendMessage, ip, closeClient) => {
   if (type !== MessageType.Command) {
     return;
   }
-  const { args, command } = value as {
-    authToken: string;
-    args: string[];
-    command: string;
-  };
+  const { args, authToken, command } = value as CommandValue;
 
   switch (command) {
     case Command.Build: {
-      const { authToken } = value;
-      const repos = args.filter((arg) => !arg.startsWith('-'))[0];
+      const repos = args.find((arg) => !arg.startsWith('-'));
 
       if (!authenticator.isAuthenticated(ip, authToken)) {
         await sendMessage({
@@ -54,13 +65,10 @@ wsServer.onMessage(async ({ type, value }, sendMessage, ip, closeClient) => {
         return;
       }
 
-      if (!repositories.includes(repos)) {
+      if (repos === undefined || !repositories.includes(repos)) {
         await sendMessage({
           type: MessageType.Error,
-          value: {
-            code: CODE_NOT_FOUND,
-            message: 'Unknown repository',
-          },
+          value: { code: CODE_NOT_FOUND, message: 'Unknown repository' },
         });
         closeClient();
         return;
@@ -76,101 +84,90 @@ wsServer.onMessage(async ({ type, value }, sendMessage, ip, closeClient) => {
     }
 
     case Command.Login: {
-      const password = args[0];
-      const authToken = authenticator.authenticate(password, ip);
+      const authTokenFromLogin = authenticator.authenticate(
+        args.at(0) ?? '',
+        ip,
+      );
 
-      if (authToken === undefined) {
+      if (authTokenFromLogin === undefined) {
         await sendMessage({
           type: MessageType.Error,
-          value: {
-            code: CODE_UNAUTHORIZED,
-            message: 'Wrong password',
-          },
+          value: { code: CODE_UNAUTHORIZED, message: 'Wrong password' },
         });
-        closeClient();
       } else {
         await sendMessage({
           type: MessageType.AuthToken,
-          value: authToken,
+          value: authTokenFromLogin,
         });
         await sendMessage({
           type: MessageType.Success,
           value: 'Login success',
         });
-        closeClient();
       }
+      closeClient();
       break;
     }
 
     case Command.Logs:
-      sendMessage({ type: MessageType.Logs, value: logs });
+      await sendMessage({ type: MessageType.Logs, value: logs });
       break;
 
     default:
-      sendMessage({
+      await sendMessage({
         type: MessageType.Error,
-        value: {
-          code: CODE_NOT_FOUND,
-          message: 'Unknown command',
-        },
-      }).then(closeClient);
+        value: { code: CODE_NOT_FOUND, message: 'Unknown command' },
+      });
+      closeClient();
   }
 });
-
-const buildQueue = new ExecQueue();
 
 Logger.info('Build manager server successfully started');
 
 async function build(
   repos: string,
-  buildMode: BuildMode = BuildMode.Update
+  buildMode: BuildMode = BuildMode.Update,
 ): Promise<void> {
-  const buildDeferred = new Deferred<void>();
-
-  buildQueue.enqueue(async () => {
-    Logger.info(`Builds ${repos}`);
-
-    logs = [];
-
-    await dispatchLog(
-      LogLevel.Info,
-      `\
- _         _ _    _
-| |__ _  _(_) |__| |  _ __  __ _ _ _  __ _ __ _ ___ _ _
-| '_ \\ || | | / _\` | | '  \\/ _\` | ' \\/ _\` / _\` / -_) '_|
-|_.__/\\_,_|_|_\\__,_| |_|_|_\\__,_|_||_\\__,_\\__, \\___|_|
-                                          |___/
-${bold(`⚙️ Builds ${repos}`)}`
-    );
-
-    Builder.create(ssh)
-      .onError(async (error) => {
-        await dispatchLog(LogLevel.Error, red(error.message));
-        await dispatchLog(LogLevel.Error, red('\n✘ Fail'));
-        buildDeferred.resolve();
-      })
-      .onComplete(async () => {
-        await dispatchLog(LogLevel.Info, green('\n✔ Success'));
-        buildDeferred.resolve();
-      })
-      .onLog((log) => dispatchLog(LogLevel.Info, log))
-      .build(repos, buildMode);
-
-    return buildDeferred.promise;
-  });
-
-  return buildDeferred.promise;
+  const run = buildQueue.then(() => runBuild(repos, buildMode));
+  buildQueue = run;
+  return run;
 }
 
 async function dispatchLog(level: LogLevel, data: string): Promise<void> {
-  const log = { level, data, time: Date.now() };
+  const log = { data, level, time: Date.now() };
   console.log(log.data.replace(/[\n\r]$/, ''));
   logs.push(log);
   return wsServer.send({ type: MessageType.Logs, value: [log] });
 }
 
-interface Log {
-  level: LogLevel;
-  data: string;
-  time: number;
+async function runBuild(repos: string, buildMode: BuildMode): Promise<void> {
+  const { promise, resolve } = Promise.withResolvers<void>();
+
+  Logger.info(`Builds ${repos}`);
+  logs = [];
+
+  await dispatchLog(
+    LogLevel.Info,
+    `\
+ _         _ _    _
+| |__ _  _(_) |__| |  _ __  __ _ _ _  __ _ __ _ ___ _ _
+| '_ \\ || | | / _\` | | '  \\/ _\` | ' \\/ _\` / _\` / -_) '_|
+|_.__/\\_,_|_|_\\__,_| |_|_|_\\__,_|_||_\\__,_\\__, \\___|_|
+                                          |___/
+${bold(`⚙️ Builds ${repos}`)}`,
+  );
+
+  Builder.create(ssh)
+    .onError(async (error) => {
+      await dispatchLog(LogLevel.Error, red(error.message));
+      await dispatchLog(LogLevel.Error, red('\n✘ Fail'));
+      resolve();
+    })
+    .onComplete(async () => {
+      await dispatchLog(LogLevel.Info, green('\n✔ Success'));
+      resolve();
+    })
+    .onLog((log) => dispatchLog(LogLevel.Info, log))
+    .build(repos, buildMode);
+
+  return promise;
 }

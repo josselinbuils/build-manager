@@ -1,0 +1,8 @@
+**/node_modules
+.git
+.github
+.husky
+.idea
+config.json
+Dockerfile
+.dockerignore

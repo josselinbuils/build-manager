@@ -1,67 +1,67 @@
-import WebSocket, { WebSocketServer } from 'ws';
-import { CODE_BAD_REQUEST, CODE_FORBIDDEN } from './constants';
-import { Logger } from './Logger';
+import { type RawData, WebSocket, WebSocketServer } from 'ws';
 
-export enum Command {
-  Build = 'build',
-  Login = 'login',
-  Logs = 'logs',
-}
+import { CODE_BAD_REQUEST, CODE_FORBIDDEN } from './constants.ts';
+import { Logger } from './Logger.ts';
 
-export enum MessageType {
-  AuthToken = 'authToken',
-  // eslint-disable-next-line @typescript-eslint/no-shadow
-  Command = 'command',
-  Error = 'error',
-  Logs = 'logs',
-  Success = 'success',
-}
+export const Command = {
+  Build: 'build',
+  Login: 'login',
+  Logs: 'logs',
+} as const;
+
+export const MessageType = {
+  AuthToken: 'authToken',
+  Command: 'command',
+  Error: 'error',
+  Logs: 'logs',
+  Success: 'success',
+} as const;
+
+export type MessageHandler = (
+  message: WsMessage,
+  sendMessage: WsSender,
+  ip: string,
+  closeClient: () => void,
+) => Promise<void> | void;
+
+export type MessageType = (typeof MessageType)[keyof typeof MessageType];
+
+export type WsMessage = {
+  type: MessageType;
+  value: unknown;
+};
+
+export type WsSender = (message: WsMessage) => Promise<void>;
 
 export class WsServer {
-  private readonly bannedIPs = [] as string[];
-  private readonly clientIPMap = {} as { [ip: string]: WebSocket };
-  private messageHandler = noop as (
-    message: WsMessage,
-    sendMessage: WsSender,
-    ip: string,
-    closeClient: () => void
-  ) => void;
-  private readonly server: WebSocketServer;
-
-  static create(port: number): WsServer {
-    return new WsServer(port);
-  }
-
+  readonly #bannedIPs = new Set<string>();
+  readonly #server: WebSocketServer;
   constructor(port: number) {
-    const server = new WebSocketServer({ port }, () => {
+    this.#server = new WebSocketServer({ port }, () => {
       Logger.info(`WebSocket server is listening on port ${port}`);
     });
 
-    server.on('connection', (client, { socket }) => {
+    this.#server.on('connection', (client, { socket }) => {
       Logger.info('New websocket connection');
 
       const ip = socket.remoteAddress;
-      const closeClient = () => client.close();
-      const sendMessage = async (msg: WsMessage) =>
-        new Promise<void>((resolve) => {
-          client.send(JSON.stringify(msg), resolve as () => void);
-        });
+      const closeClient = () => {
+        client.close();
+      };
+      const sendMessage: WsSender = (message) => sendTo(client, message);
 
       if (ip === undefined) {
         Logger.error('Unable to retrieve client ip, close connection');
-        sendMessage({
+        void sendMessage({
           type: MessageType.Error,
-          value: {
-            code: CODE_BAD_REQUEST,
-            value: 'Ghostbuster 👻',
-          },
+          value: { code: CODE_BAD_REQUEST, message: 'Ghostbuster 👻' },
         }).then(closeClient);
         return;
       }
 
-      if (this.bannedIPs.includes(ip)) {
+      if (this.#bannedIPs.has(ip)) {
         Logger.error('Banned IP, close connection');
-        sendMessage({
+        void sendMessage({
           type: MessageType.Error,
           value: {
             code: CODE_FORBIDDEN,
@@ -71,63 +71,58 @@ export class WsServer {
         return;
       }
 
-      this.clientIPMap[ip] = client;
-
-      client.on('close', () => delete this.clientIPMap[ip]);
-
       client.on('message', (rawData) => {
-        try {
-          const data = rawData.toString();
-          Logger.info(`Received message: ${data}`);
-          const message = JSON.parse(data);
-          this.messageHandler(message, sendMessage, ip, closeClient);
-        } catch (error: any) {
-          Logger.error(error.stack);
-        }
+        void (async () => {
+          try {
+            const message = JSON.parse(toString(rawData)) as WsMessage;
+            // The content is not logged: login commands hold the password
+            Logger.info(`Received message: ${message.type}`);
+            await this.#messageHandler(message, sendMessage, ip, closeClient);
+          } catch (error) {
+            Logger.error(String((error as Error).stack ?? error));
+          }
+        })();
       });
     });
+  }
 
-    this.server = server;
+  static create(port: number): WsServer {
+    return new WsServer(port);
   }
 
   banIP = (ip: string): void => {
-    this.bannedIPs.push(ip);
+    this.#bannedIPs.add(ip);
   };
 
-  onMessage(
-    messageHandler: (
-      message: WsMessage,
-      sendMessage: WsSender,
-      ip: string,
-      closeClient: () => void
-    ) => void
-  ): WsServer {
-    this.messageHandler = messageHandler;
+  onMessage(messageHandler: MessageHandler): this {
+    this.#messageHandler = messageHandler;
     return this;
   }
 
   async send(message: WsMessage): Promise<void> {
-    const sentPromises = [] as Promise<void>[];
-
-    this.server.clients.forEach((client) => {
-      if (client.readyState === WebSocket.OPEN) {
-        sentPromises.push(
-          new Promise((resolve) => {
-            client.send(JSON.stringify(message), resolve as () => void);
-          })
-        );
-      }
-    });
-
-    await Promise.all(sentPromises);
+    await Promise.all(
+      [...this.#server.clients]
+        .filter((client) => client.readyState === WebSocket.OPEN)
+        .map((client) => sendTo(client, message)),
+    );
   }
+
+  #messageHandler: MessageHandler = () => undefined;
 }
 
-type WsSender = (message: WsMessage) => Promise<void>;
-
-interface WsMessage {
-  type: MessageType;
-  value: any;
+async function sendTo(client: WebSocket, message: WsMessage): Promise<void> {
+  return new Promise((resolve) => {
+    client.send(JSON.stringify(message), () => {
+      resolve();
+    });
+  });
 }
 
-function noop(): void {}
+function toString(rawData: RawData): string {
+  if (Array.isArray(rawData)) {
+    return Buffer.concat(rawData).toString('utf8');
+  }
+  return Buffer.isBuffer(rawData)
+    ? rawData.toString('utf8')
+    : new TextDecoder().decode(rawData);
+}

@@ -1,39 +1,28 @@
-import { green, red } from './utils/colors';
+import { green, red } from './utils/colors.ts';
 
-export enum LogLevel {
-  Error = 'ERROR',
-  Info = 'INFO',
-}
+export const LogLevel = {
+  Error: 'ERROR',
+  Info: 'INFO',
+} as const;
 
-export class Logger {
-  static error(str: string): void {
-    this.internalLog(LogLevel.Error, str);
-  }
+export type LogLevel = (typeof LogLevel)[keyof typeof LogLevel];
 
-  static info(str: string): void {
-    this.internalLog(LogLevel.Info, str);
-  }
+export const Logger = {
+  error(str: string): void {
+    log(LogLevel.Error, str);
+  },
+  info(str: string): void {
+    log(LogLevel.Info, str);
+  },
+};
 
-  static log(str: string): void {
-    this.info(str);
-  }
+function log(level: LogLevel, str: string): void {
+  const now = new Date();
+  const time = `[${now.toDateString()} ${now.toLocaleTimeString()}]`;
+  const prefix =
+    level === LogLevel.Error
+      ? `${time} ${red(level)}`
+      : `${time} [${green(level)}]`;
 
-  static internalLog(level: LogLevel, str: string): void {
-    let prefix = `[${new Date().toDateString()} ${new Date().toLocaleTimeString()}]`;
-
-    switch (level) {
-      case LogLevel.Error:
-        prefix = `${prefix} ${red(level)}`;
-        break;
-
-      case LogLevel.Info:
-        prefix = `${prefix} [${green(level)}]`;
-        break;
-
-      default:
-        throw new Error('Unknown level');
-    }
-
-    console.log(`${prefix} ${str}`);
-  }
+  console.log(`${prefix} ${str}`);
 }

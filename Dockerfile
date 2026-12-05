@@ -1,12 +1,18 @@
-FROM node:18
+# syntax=docker/dockerfile:1
 
-COPY . build-manager
+ARG NODE_VERSION=26.14
 
-WORKDIR build-manager
-
-ENV FORCE_COLOR=2
-
-RUN yarn install --emoji --frozen-lockfile --no-progress && \
-    yarn build
-
-CMD ["yarn", "start"]
+FROM node:${NODE_VERSION}-slim
+# The deployment (github.com/josselinbuils/docker) mounts config.json there
+WORKDIR /build-manager
+ENV NODE_ENV=production
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+# Node.js 26 no longer ships Corepack. The version comes from packageManager.
+# Lifecycle scripts are skipped: "prepare" runs husky, a dev dependency.
+RUN npm install --global "$(node -p "require('./package.json').packageManager")" && \
+    pnpm install --frozen-lockfile --prod --ignore-scripts
+# Node.js runs the TypeScript sources directly (type stripping)
+COPY . .
+# Webhook and WebSocket servers
+EXPOSE 8090 9001
+CMD ["node", "src/server.ts"]

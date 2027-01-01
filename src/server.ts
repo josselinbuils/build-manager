@@ -2,7 +2,6 @@ import { validate } from 'jsonschema';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { Authenticator } from './Authenticator.ts';
 import { Builder, BuildMode } from './Builder.ts';
 import configSchema from './config.schema.json' with { type: 'json' };
 import { CODE_NOT_FOUND, CODE_UNAUTHORIZED, PORT_WS } from './constants.ts';
@@ -11,11 +10,11 @@ import { type Config } from './interfaces/Config.ts';
 import { Logger, LogLevel } from './Logger.ts';
 import { bold, green, red } from './utils/colors.ts';
 import { hasOption } from './utils/hasOption.ts';
+import { isOwner } from './utils/isOwner.ts';
 import { Command, MessageType, WsServer } from './WsServer.ts';
 
 type CommandValue = {
   args: string[];
-  authToken?: string;
   command: string;
 };
 
@@ -33,7 +32,7 @@ const rawConfig: unknown = JSON.parse(
 const config = validate(rawConfig, configSchema, { throwError: true })
   .instance as Config;
 
-const { auth, hook, repositories, ssh } = config;
+const { hook, repositories, ssh } = config;
 let logs: Log[] = [];
 // Builds run one after the other
 let buildQueue = Promise.resolve();
@@ -41,85 +40,61 @@ let buildQueue = Promise.resolve();
 HookServer.create(hook, repositories).onHook((repos) => build(repos));
 
 const wsServer = WsServer.create(PORT_WS);
-const authenticator = Authenticator.create(wsServer.banIP, auth.password);
 
-wsServer.onMessage(async ({ type, value }, sendMessage, ip, closeClient) => {
-  if (type !== MessageType.Command) {
-    return;
-  }
-  const { args, authToken, command } = value as CommandValue;
+wsServer.onMessage(
+  async ({ type, value }, sendMessage, cookie, closeClient) => {
+    if (type !== MessageType.Command) {
+      return;
+    }
+    const { args, command } = value as CommandValue;
 
-  switch (command) {
-    case Command.Build: {
-      const repos = args.find((arg) => !arg.startsWith('-'));
+    switch (command) {
+      case Command.Build: {
+        const repos = args.find((arg) => !arg.startsWith('-'));
 
-      if (!authenticator.isAuthenticated(ip, authToken)) {
+        if (!(await isOwner(cookie))) {
+          await sendMessage({
+            type: MessageType.Error,
+            value: {
+              code: CODE_UNAUTHORIZED,
+              message: 'Unauthorized, please login',
+            },
+          });
+          closeClient();
+          return;
+        }
+
+        if (repos === undefined || !repositories.includes(repos)) {
+          await sendMessage({
+            type: MessageType.Error,
+            value: { code: CODE_NOT_FOUND, message: 'Unknown repository' },
+          });
+          closeClient();
+          return;
+        }
+
+        const buildMode = hasOption(args, 'clean')
+          ? BuildMode.Clean
+          : BuildMode.Update;
+
+        await build(repos, buildMode);
+        closeClient();
+        break;
+      }
+
+      case Command.Logs:
+        await sendMessage({ type: MessageType.Logs, value: logs });
+        break;
+
+      default:
         await sendMessage({
           type: MessageType.Error,
-          value: {
-            code: CODE_UNAUTHORIZED,
-            message: 'Unauthorized, please login',
-          },
+          value: { code: CODE_NOT_FOUND, message: 'Unknown command' },
         });
         closeClient();
-        return;
-      }
-
-      if (repos === undefined || !repositories.includes(repos)) {
-        await sendMessage({
-          type: MessageType.Error,
-          value: { code: CODE_NOT_FOUND, message: 'Unknown repository' },
-        });
-        closeClient();
-        return;
-      }
-
-      const buildMode = hasOption(args, 'clean')
-        ? BuildMode.Clean
-        : BuildMode.Update;
-
-      await build(repos, buildMode);
-      closeClient();
-      break;
     }
-
-    case Command.Login: {
-      const authTokenFromLogin = authenticator.authenticate(
-        args.at(0) ?? '',
-        ip,
-      );
-
-      if (authTokenFromLogin === undefined) {
-        await sendMessage({
-          type: MessageType.Error,
-          value: { code: CODE_UNAUTHORIZED, message: 'Wrong password' },
-        });
-      } else {
-        await sendMessage({
-          type: MessageType.AuthToken,
-          value: authTokenFromLogin,
-        });
-        await sendMessage({
-          type: MessageType.Success,
-          value: 'Login success',
-        });
-      }
-      closeClient();
-      break;
-    }
-
-    case Command.Logs:
-      await sendMessage({ type: MessageType.Logs, value: logs });
-      break;
-
-    default:
-      await sendMessage({
-        type: MessageType.Error,
-        value: { code: CODE_NOT_FOUND, message: 'Unknown command' },
-      });
-      closeClient();
-  }
-});
+  },
+);
 
 Logger.info('Build manager server successfully started');
 

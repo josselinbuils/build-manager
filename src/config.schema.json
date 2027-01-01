@@ -2,13 +2,6 @@
   "id": "/Config",
   "type": "object",
   "properties": {
-    "auth": {
-      "type": "object",
-      "properties": {
-        "password": { "type": "string" }
-      },
-      "required": ["password"]
-    },
     "hook": {
       "type": "object",
       "properties": {

@@ -7,7 +7,8 @@ branch, the build manager connects to the host over SSH, rebuilds the
 repository's service with docker compose (see
 [josselinbuils/docker](https://github.com/josselinbuils/docker)) and recreates
 its container. Builds can also be started from the portfolio's terminal through
-a WebSocket server (port 9001), where their logs are streamed.
+a WebSocket server (port 9001), where their logs are streamed. It is only for
+the owner of the portfolio, once signed in there.
 
 ## Configuration
 
@@ -16,7 +17,6 @@ a WebSocket server (port 9001), where their logs are streamed.
 
 ```json
 {
-  "auth": { "password": "…" },
   "hook": { "path": "/webhook", "port": 8090, "secret": "…" },
   "repositories": ["blog", "portfolio"],
   "ssh": { "host": "…", "user": "…", "password": "…" }

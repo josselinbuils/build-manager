@@ -44,6 +44,10 @@ export class WsServer {
       };
       const sendMessage: WsSender = (message) => sendTo(client, message);
 
+      // Such as an invalid frame, which would stop the process
+      client.on('error', ({ message }) => {
+        Logger.error(`Websocket error: ${message}`);
+      });
       client.on('message', (rawData) => {
         void (async () => {
           try {
